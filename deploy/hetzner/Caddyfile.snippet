@@ -1,0 +1,5 @@
+# «Daughters Fund» (з 02.12.2026). Вставлено в /opt/mtp-wms/Caddyfile.
+fund.95-216-171-142.sslip.io {
+	encode zstd gzip
+	reverse_proxy daughters-fund:3000
+}

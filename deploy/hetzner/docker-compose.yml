@@ -1,0 +1,15 @@
+# «Daughters Fund» на Hetzner (з 02.12.2026). На сервері: /opt/daughters-fund.
+# Секрети — /opt/daughters-fund/app.env (600, лише на сервері). Caddy (mtp-wms) проксує fund.95-216-171-142.sslip.io.
+services:
+  app:
+    image: daughters-fund:latest
+    container_name: daughters-fund
+    restart: unless-stopped
+    env_file: ./app.env
+    mem_limit: 256m
+    networks: [edge]
+
+networks:
+  edge:
+    name: mtp-wms_default
+    external: true
