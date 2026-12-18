@@ -85,7 +85,10 @@ function BuyForm({ onDone, market, pocketId }) {
   // null = ще не обирали (беремо дефолт), "" = свідомо «без покупки»
   const [isin, setIsin] = useState(prefs.isin ?? null);
   const [date, setDate] = useState(today);
-  const [deposit, setDeposit] = useState(prefs.deposit ?? 5000);
+  // Поле поповнення завжди порожнє. Раніше воно підставляло суму з минулого
+  // запису, і якщо поповнення вже було внесене окремо, купівля облігації
+  // мовчки записувала його вдруге. Минула сума лишається підказкою в полі.
+  const [deposit, setDeposit] = useState("");
   const [exMode, setExMode] = useState(null);   // null = вибрати самому
   const [payWith, setPayWith] = useState(null);  // null = вибрати самому; "UAH" або тікер монети
   const [price, setPrice] = useState("");
@@ -318,7 +321,8 @@ function BuyForm({ onDone, market, pocketId }) {
         <div className="big-input-row">
           <span className="big-cur">{isExchange ? "$" : SYM[cur]}</span>
           <input type="number" inputMode="decimal" step={isExchange ? "0.01" : "1"} min="0" className="big-input"
-            value={deposit} onChange={e => setDeposit(e.target.value)} />
+            value={deposit} placeholder={prefs.deposit ? String(prefs.deposit) : "0"}
+            onChange={e => setDeposit(e.target.value)} />
         </div>
         <span className="big-hint">
           {isExchange
