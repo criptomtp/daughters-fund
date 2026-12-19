@@ -749,3 +749,25 @@
 .ad-op span { display: flex; flex-direction: column; }
 .ad-note { font-size: 11.5px; color: var(--ink-mute); }
 .ad-result { border-top: 1px solid var(--line, rgba(0,0,0,.1)); padding-top: 6px; font-weight: 700; }
+
+/* ── Прогноз ─────────────────────────────────────────────────────────────── */
+.forecast { gap: 12px; }
+.fc-sliders { display: flex; flex-direction: column; gap: 14px; }
+.fc-slider { display: flex; flex-direction: column; gap: 6px; }
+.fc-slider-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--paper-dim); }
+.fc-slider-head strong { color: var(--paper); font-variant-numeric: tabular-nums; }
+.fc-slider input[type="range"] { width: 100%; accent-color: var(--brass); min-height: 28px; }
+.fc-hint, .tile-note { font-size: 11px; color: var(--ink-mute); line-height: 1.4; }
+.fc-table { display: flex; flex-direction: column; }
+.fc-th, .fc-tr {
+  display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 6px;
+  align-items: baseline; font-size: 12px;
+}
+.fc-th { color: var(--ink-mute); padding-bottom: 4px; }
+.fc-th span:not(:first-child), .fc-tr .mono { text-align: right; }
+.fc-tr { padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.06); }
+.fc-tr.person .fc-when { color: var(--brass); }
+.fc-when { display: flex; flex-direction: column; color: var(--paper-dim); }
+.fc-when small { font-size: 10px; color: var(--ink-mute); }
+.fc-tr .strong { color: var(--paper); font-weight: 700; }
+.fc-plus { grid-column: 1 / -1; font-size: 11px; color: var(--ink-mute); }

@@ -7,6 +7,7 @@ import { fetchPriceHistory, buildSeries, seriesMetrics, monthlyBreakdown, toUSD,
 import { useCoupons } from "./hooks/useCoupons.js";
 import { groupCouponEvents } from "./calculations.js";
 import { buildIcs, downloadIcs } from "./icsExport.js";
+import { ForecastCard } from "./ForecastCard.jsx";
 
 // Аналітика за періодами. Головне питання, на яке вона відповідає:
 // «+11% — це за який час, і чи були просадки по дорозі».
@@ -240,7 +241,9 @@ export function AnalyticsPanel({ pocket }) {
         </div>
         <div className="tile">
           <span className="tile-label">Це у річному вимірі</span>
-          <span className="tile-value">{m?.annualized != null ? pct(m.annualized) : "—"}</span>
+          {m?.annualized != null
+            ? <span className="tile-value">{pct(m.annualized)}</span>
+            : <span className="tile-note">лише для періоду від року — короткий відрізок, розтягнутий на рік, дає фантастичні цифри</span>}
         </div>
       </section>
 
@@ -253,7 +256,7 @@ export function AnalyticsPanel({ pocket }) {
               <span>вкладено</span>
               <span>зараз</span>
               <span>приріст</span>
-              <span>дохідність</span>
+              <span>{m?.annualized != null ? "річна" : "за період"}</span>
             </div>
             {sleeves.map(sl => (
               <div key={sl.name} className={`sleeve-row ${sl.total ? "total" : ""}`}>
@@ -277,6 +280,15 @@ export function AnalyticsPanel({ pocket }) {
           </p>
         </section>
       )}
+
+      <ForecastCard
+        start={rawPoints[rawPoints.length - 1] || {}}
+        transactions={pocket ? txs.filter(t => t.pocketId === pocket.id) : txs}
+        lots={pocket ? lots.filter(l => l.pocketId === pocket.id) : lots}
+        bondsByIsin={bondsByIsin}
+        pocket={pocket}
+        todayIso={todayIso}
+      />
 
       <section className="an-card">
         <span className="strip-label">Просадки</span>

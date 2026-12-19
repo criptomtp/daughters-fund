@@ -15,6 +15,10 @@ import { lotCurrentValue } from "./calculations.js";
 // плавно, тому щоденна точність тут нічого не додає, а 250 запитів — додають).
 
 const DAY = 86400000;
+
+// Операції, якими гроші заходять у фонд (кишеню) або виходять з нього.
+// Сума вже зі знаком: зняття і переказ назовні — від'ємні.
+const FLOW_KINDS = new Set(["deposit", "withdrawal", "pocket_in", "pocket_out"]);
 const CACHE_KEY = "df_price_history";
 const CACHE_TTL = 12 * 60 * 60 * 1000;
 
@@ -107,40 +111,78 @@ function interp(series, day) {
   return series[lo || hi];
 }
 
+// Стейблкоїни коштують долар — окрема історія цін для них не потрібна.
+const STABLE = new Set(["USDT", "USDC"]);
+
 /**
- * Скільки монет було на біржі на кожну дату.
+ * Скільки яких монет було на біржі на кожну дату.
  *
- * Якщо в транзакції збережена кількість монет — беремо її. Для старих записів,
- * де є лише гривнева сума, кількість оцінюємо за ціною того дня, а потім усю
- * серію масштабуємо так, щоб кінець збігся з фактичним залишком: залишок —
- * це факт, а відновлена форма кривої — оцінка.
+ * Купівля додає монети, обмін переносить їх з однієї в іншу. Якщо кількість
+ * монет у записі збережена — це факт. Для старих записів з лише гривневою
+ * сумою кількість BTC оцінюємо за ціною того дня і масштабуємо ЛИШЕ ці
+ * оцінки так, щоб кінець збігся з фактичним залишком.
+ *
+ * Раніше будь-яка купівля вважалась купівлею BTC: поповнення на 125 USDT
+ * ставало «125 біткоїнами», масштаб стискав усі справжні покупки в тисячі
+ * разів, і крипта на графіку провалювалась майже в нуль — звідси −99%.
  */
-function coinLedger(txs, exchangeIds, holdingsTotal, btc, fx) {
-  const buys = txs
-    .filter(t => t.kind === "crypto_buy" && exchangeIds.has(t.accountId))
-    .map(t => ({ day: String(t.date).slice(0, 10), uah: Math.abs(Number(t.amount) || 0), coins: Number(t.coinAmount) || 0 }))
-    .sort((a, b) => a.day.localeCompare(b.day));
+function coinLedger(txs, exchangeIds, holdingsBTC, btc, fx) {
+  const events = txs
+    .filter(t => exchangeIds.has(t.accountId) && (t.kind === "crypto_buy" || t.kind === "crypto_swap"))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
-  let estimated = 0;
-  const steps = buys.map(b => {
-    let coins = b.coins;
-    if (!coins) {
-      const price = lookup(btc, b.day);
-      const rate = interp(fx, b.day);
-      coins = price && rate ? b.uah / (price * rate) : 0;
+  const steps = [];
+  let exactBTC = 0, estBTC = 0;
+  for (const t of events) {
+    const day = String(t.date).slice(0, 10);
+    const to = String(t.coinTicker || "BTC").toUpperCase();
+    let coins = Number(t.coinAmount) || 0;
+    let estimated = false;
+    if (t.kind === "crypto_buy" && !coins) {
+      const uah = Math.abs(Number(t.amount) || 0);
+      const rate = interp(fx, day);
+      const usd = rate ? uah / rate : 0;
+      if (to === "BTC") {
+        const price = lookup(btc, day);
+        coins = price ? usd / price : 0;
+        estimated = true;
+      } else if (STABLE.has(to)) coins = usd;
     }
-    estimated += coins;
-    return { day: b.day, coins };
-  });
+    const delta = { [to]: coins };
+    if (t.kind === "crypto_swap") {
+      const from = String(t.fromTicker || "").toUpperCase();
+      if (from) delta[from] = (delta[from] || 0) - (Number(t.fromAmount) || 0);
+    }
+    if (delta.BTC) {
+      if (estimated) estBTC += delta.BTC; else exactBTC += delta.BTC;
+    }
+    steps.push({ day, delta, estimated });
+  }
 
-  const scale = estimated > 0 && holdingsTotal > 0 ? holdingsTotal / estimated : 1;
-  let running = 0;
+  // Масштабуємо тільки оцінки: точні кількості з записів не чіпаємо.
+  const scale = estBTC > 0 && holdingsBTC > exactBTC ? (holdingsBTC - exactBTC) / estBTC : 1;
+
+  const running = {};
   const byDay = new Map();
   for (const s of steps) {
-    running += s.coins * scale;
-    byDay.set(s.day, running);
+    for (const [tk, n] of Object.entries(s.delta)) {
+      const k = tk === "BTC" && s.estimated ? scale : 1;
+      running[tk] = Math.max(0, (running[tk] || 0) + n * k);
+    }
+    byDay.set(s.day, { ...running });
   }
-  return { byDay, days: steps.map(s => s.day) };
+  return { byDay, days: [...byDay.keys()] };
+}
+
+/** Гривнева вартість набору монет на дату. Невідомі монети не рахуємо. */
+function coinsValue(coins, price, rate) {
+  if (!coins || !rate) return 0;
+  let usd = 0;
+  for (const [tk, n] of Object.entries(coins)) {
+    if (tk === "BTC") usd += price ? n * price : 0;
+    else if (STABLE.has(tk)) usd += n;
+  }
+  return usd * rate;
 }
 
 /**
@@ -176,7 +218,7 @@ export function buildSeries({
     return s;
   };
 
-  const holdingsTotal = accounts
+  const holdingsBTC = accounts
     .filter(a => a.kind === "exchange")
     .reduce((s, a) => s + coinsOf(a), 0);
 
@@ -185,7 +227,7 @@ export function buildSeries({
     transactions = transactions.filter(t => t.pocketId === pocketId);
   }
 
-  const { byDay: coinsByDay, days: buyDays } = coinLedger(transactions, exchangeIds, holdingsTotal, btc, fx);
+  const { byDay: coinsByDay, days: buyDays } = coinLedger(transactions, exchangeIds, holdingsBTC, btc, fx);
 
   const sortedTx = [...transactions].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   // Починаємо за день до першої операції, щоб базою був нуль: інакше перший
@@ -214,7 +256,10 @@ export function buildSeries({
       // вартість не росла, зате росла сума внесків — і метод паю приписував
       // цю розбіжність збитку.
       cash += amt;
-      if (tx.kind === "deposit") contributed += amt;
+      // Внесок — усе, що перетинає межу фонду (чи кишені): поповнення,
+      // зняття і перекази між кишенями. Раніше рахувалось лише поповнення,
+      // і будь-яке зняття чи переказ іншій кишені читалось як збиток.
+      if (FLOW_KINDS.has(tx.kind)) contributed += amt;
 
       // Скільки грошей зайшло в кожен клас активів окремо. Купон і погашення
       // з нього виходять — інакше отримані гроші читались би як збиток
@@ -226,11 +271,9 @@ export function buildSeries({
     }
 
     // Монети на дату: остання купівля, що вже відбулась
-    let coins = 0;
+    let coins = null;
     for (const bd of buyDays) { if (bd <= day) coins = coinsByDay.get(bd) || coins; else break; }
-    const price = lookup(btc, day);
-    const rate = interp(fx, day);
-    const crypto = coins && price && rate ? coins * price * rate : 0;
+    const crypto = coinsValue(coins, lookup(btc, day), interp(fx, day));
 
     points.push({
       day, bonds, cash, crypto, total: bonds + cash + crypto,
@@ -298,7 +341,11 @@ export function seriesMetrics(points, valueKey = "total", contribKey = "contribu
   const gain = val(last) - val(first) - contributedInPeriod;
   const twr = navSeries[0].nav > 0 ? (navSeries[navSeries.length - 1].nav / navSeries[0].nav - 1) : null;
   const years = (ts(last.day) - ts(first.day)) / (365.25 * DAY);
-  const annualized = twr != null && years > 0.08 ? Math.pow(1 + twr, 1 / years) - 1 : null;
+  // У річний вимір переводимо лише період від року. Місячний мінус 12%,
+  // «розтягнутий» на рік складним відсотком, дає −79%, а мінус 25% крипти —
+  // −97%: число формально правильне, але описує не портфель, а один
+  // поганий місяць. Так само роблять фонди (стандарт GIPS).
+  const annualized = twr != null && years >= 0.999 ? Math.pow(1 + twr, 1 / years) - 1 : null;
 
   const currentNav = navSeries[navSeries.length - 1].nav;
   const fromPeak = peak > 0 ? currentNav / peak - 1 : 0;
@@ -347,17 +394,33 @@ export function monthlyBreakdown(points) {
  * чотири відсотки — таке число показувати не можна.
  */
 export function toUSD(points, fx) {
+  // Внески переводимо в долари за курсом дня, коли вони зайшли, і накопичуємо.
+  // Ділити накопичену гривневу суму на сьогоднішній курс не можна: тоді
+  // «внесено» щодня гуляє разом з курсом, і метод паю читає це як рух грошей.
   const out = [];
+  const keys = ["contributed", "contributedBonds", "contributedCrypto"];
+  const prevUAH = { contributed: 0, contributedBonds: 0, contributedCrypto: 0 };
+  const accUSD = { contributed: 0, contributedBonds: 0, contributedCrypto: 0 };
+  let started = false;
   for (const p of points) {
     const rate = interp(fx, p.day);
     if (!rate) continue;
+    for (const k of keys) {
+      const cur = Number(p[k]) || 0;
+      // Перша точка — база: те, що внесено до неї, переводимо за її курсом.
+      accUSD[k] += (cur - (started ? prevUAH[k] : 0)) / rate;
+      prevUAH[k] = cur;
+    }
+    started = true;
     out.push({
       day: p.day,
       bonds: p.bonds / rate,
       cash: p.cash / rate,
       crypto: p.crypto / rate,
       total: p.total / rate,
-      contributed: p.contributed / rate,
+      contributed: accUSD.contributed,
+      contributedBonds: accUSD.contributedBonds,
+      contributedCrypto: accUSD.contributedCrypto,
     });
   }
   return out;

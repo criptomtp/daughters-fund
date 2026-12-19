@@ -683,3 +683,34 @@ describe("картка рахунку", () => {
     await act(async () => { root.unmount(); });
   });
 });
+
+describe("прогноз в аналітиці", () => {
+  it("малює горизонти, повноліття і реагує на повзунок внеску", async () => {
+    const { persons, pockets } = await import("../src/portfolio/repository.js");
+    const { ForecastCard } = await import("../src/portfolio/ForecastCard.jsx");
+    const kid = await persons.add({ name: "Доця" + Math.random().toString(36).slice(2, 6), type: "child", birthDate: "2020-09-22" });
+    const pk = await pockets.add({ name: "F" + Math.random(), memberWeights: { [kid.id]: 1 } });
+    const tx = [{ date: "2026-11-01", kind: "deposit", amount: 60000 }];
+
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => {
+      root.render(<ForecastCard start={{ bonds: 100000, cash: 0, crypto: 0 }} transactions={tx} lots={[]}
+        bondsByIsin={new Map()} pocket={pk} todayIso="2026-12-19" />);
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 50)); });
+
+    expect(el.textContent).toContain("через 20 років");
+    expect(el.textContent).toContain(kid.name + " — 18 років");
+    expect(el.textContent).toMatch(/₴10\s000/);   // 60000 / 6 міс
+    const before = el.querySelector(".fc-tr .strong").textContent;
+
+    const range = el.querySelector('input[type="range"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    await act(async () => { setter.call(range, "20000"); range.dispatchEvent(new Event("input", { bubbles: true })); });
+    expect(el.querySelector(".fc-tr .strong").textContent).not.toBe(before);
+    expect(el.textContent).toContain("Повернути фактичний темп");
+    await act(async () => { root.unmount(); });
+  });
+});
